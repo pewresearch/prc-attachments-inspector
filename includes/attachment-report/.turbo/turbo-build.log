@@ -5,36 +5,36 @@
 Browserslist: browsers data (caniuse-lite) is 8 months old. Please run:
   npx update-browserslist-db@latest
   Why you should do it regularly: https://github.com/browserslist/update-db#readme
-assets by chunk 745 KiB (name: index)
-  asset [1m[33mindex.js[39m[22m [1m[33m745 KiB[39m[22m [1m[32m[emitted][39m[22m [1m[32m[minimized][39m[22m [1m[33m[big][39m[22m (name: index)
+assets by chunk 990 KiB (name: index)
+  asset [1m[33mindex.js[39m[22m [1m[33m989 KiB[39m[22m [1m[32m[emitted][39m[22m [1m[32m[minimized][39m[22m [1m[33m[big][39m[22m (name: index)
   asset [1m[32mindex.asset.php[39m[22m 411 bytes [1m[32m[emitted][39m[22m (name: index)
-assets by path [1m[32m./*.css[39m[22m 179 KiB
-  asset [1m[32m./style-index-rtl.css[39m[22m 89.5 KiB [1m[32m[emitted][39m[22m (name: ./style-index) (id hint: style)
-  asset [1m[32m./style-index.css[39m[22m 89.5 KiB [1m[32m[emitted][39m[22m (name: ./style-index) (id hint: style)
-Entrypoint [1mindex[39m[22m [1m[33m[big][39m[22m 924 KiB = [1m[32m./style-index.css[39m[22m 89.5 KiB [1m[32m./style-index-rtl.css[39m[22m 89.5 KiB [1m[32mindex.js[39m[22m 745 KiB [1m[32mindex.asset.php[39m[22m 411 bytes
-orphan modules 6.67 MiB (javascript) 937 bytes (runtime) [1m[33m[orphan][39m[22m 3365 modules
+assets by path [1m[32m./*.css[39m[22m 166 KiB
+  asset [1m[32m./style-index-rtl.css[39m[22m 83.2 KiB [1m[32m[emitted][39m[22m (name: ./style-index) (id hint: style)
+  asset [1m[32m./style-index.css[39m[22m 83.2 KiB [1m[32m[emitted][39m[22m (name: ./style-index) (id hint: style)
+Entrypoint [1mindex[39m[22m [1m[33m[big][39m[22m 1.13 MiB = [1m[32m./style-index.css[39m[22m 83.2 KiB [1m[32m./style-index-rtl.css[39m[22m 83.2 KiB [1m[32mindex.js[39m[22m 989 KiB [1m[32mindex.asset.php[39m[22m 411 bytes
+orphan modules 7.87 MiB (javascript) 937 bytes (runtime) [1m[33m[orphan][39m[22m 3641 modules
 runtime modules 4.53 KiB 7 modules
-built modules 2.07 MiB (javascript) 89.5 KiB (css/mini-extract) [1m[33m[built][39m[22m
-  cacheable modules 13 KiB (javascript) 89.5 KiB (css/mini-extract)
+built modules 2.54 MiB (javascript) 83.2 KiB (css/mini-extract) [1m[33m[built][39m[22m
+  cacheable modules 13 KiB (javascript) 83.2 KiB (css/mini-extract)
     modules by path [1m../../../../node_modules/use-sync-external-store/[39m[22m 5.03 KiB
       modules by path [1m../../../../node_modules/use-sync-external-store/shim/*.js[39m[22m 496 bytes 2 modules
       modules by path [1m../../../../node_modules/use-sync-external-store/cjs/[39m[22m 4.54 KiB
         [1m../../../../node_modules/use-sync-external-store/cjs/use-sync-external-store-shi...(truncated)[39m[22m 1.92 KiB [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
         [1m../../../../node_modules/use-sync-external-store/cjs/use-sync-external-store-shi...(truncated)[39m[22m 2.62 KiB [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
-    css ../../../../node_modules/css-loader/dist/cjs.js??ruleSet[1].rules[3].use[1]!../../../../node_modules/postcss-loader/dist/cjs.js??ruleSet[1].rules[3].use[2]!../../../../node_modules/sass-loader/dist/cjs.js??ruleSet[1].rules[3].use[3]![1m./src/style.scss[39m[22m 89.5 KiB [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
+    css ../../../../node_modules/css-loader/dist/cjs.js??ruleSet[1].rules[3].use[1]!../../../../node_modules/postcss-loader/dist/cjs.js??ruleSet[1].rules[3].use[2]!../../../../node_modules/sass-loader/dist/cjs.js??ruleSet[1].rules[3].use[3]![1m./src/style.scss[39m[22m 83.2 KiB [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
     [1m../../../../node_modules/remove-accents/index.js[39m[22m 6.07 KiB [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
     [1m../../../../node_modules/fast-deep-equal/es6/index.js[39m[22m 1.89 KiB [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
-  [1m./src/index.js + 694 modules[39m[22m 2.06 MiB [1m[31m[not cacheable][39m[22m [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
+  [1m./src/index.js + 793 modules[39m[22m 2.52 MiB [1m[31m[not cacheable][39m[22m [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
   [1mexternal "React"[39m[22m 42 bytes [1m[33m[built][39m[22m [1m[33m[code generated][39m[22m
 
 [1m[33mWARNING[39m[22m in [1masset size limit: The following asset(s) exceed the recommended size limit (244 KiB).
 This can impact web performance.
 Assets: 
-  index.js (745 KiB)[39m[22m
+  index.js (989 KiB)[39m[22m
 
 [1m[33mWARNING[39m[22m in [1mentrypoint size limit: The following entrypoint(s) combined asset size exceeds the recommended limit (244 KiB). This can impact web performance.
 Entrypoints:
-  index (924 KiB)
+  index (1.13 MiB)
       ./style-index.css
       ./style-index-rtl.css
       index.js
@@ -45,4 +45,4 @@ Entrypoints:
 You can limit the size of your bundles by using import() or require.ensure to lazy load some parts of your application.
 For more info visit https://webpack.js.org/guides/code-splitting/[39m[22m
 
-webpack 5.106.2 compiled with [1m[33m3 warnings[39m[22m in 50299 ms
+webpack 5.106.2 compiled with [1m[33m3 warnings[39m[22m in 55639 ms

@@ -11,7 +11,7 @@
 	},
 	"dependencies": {
 		"@prc/hooks": "*",
-		"@wordpress/dataviews": "18.1.0",
+		"@wordpress/dataviews": "22.1.0",
 		"@wordpress/icons": "^10.21.0",
 		"@wordpress/notices": "^5.44.0"
 	},

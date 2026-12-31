@@ -7,6 +7,7 @@
 
 namespace PRC\Platform\Attachments_Inspector;
 
+use PRC\Platform\User_Accounts\Protected_Files;
 use WP_Error;
 use WP_REST_Request;
 
@@ -21,6 +22,27 @@ class Attachment_Report {
 	 * @var string
 	 */
 	public static $handle = 'prc-platform-attachment-report';
+
+	/**
+	 * Maximum child posts a report covers.
+	 *
+	 * @var int
+	 */
+	private const CHILD_LIMIT = 25;
+
+	/**
+	 * Child posts to load per query while looking for readable ones.
+	 *
+	 * @var int
+	 */
+	private const CHILD_BATCH_SIZE = 100;
+
+	/**
+	 * Most queries per status, because the report is a public route.
+	 *
+	 * @var int
+	 */
+	private const CHILD_MAX_BATCHES = 5;
 
 	/**
 	 * Initialize the class and set its properties.
@@ -181,9 +203,6 @@ class Attachment_Report {
 	 *
 	 * @hook rest_api_init
 	 */
-	/**
-	 * @hook rest_api_init
-	 */
 	public function register_endpoint() {
 		register_rest_route(
 			'prc-api/v3',
@@ -205,18 +224,142 @@ class Attachment_Report {
 						'default'           => true,
 					),
 				),
-				'permission_callback' => function () {
-					return true;
-				},
+				'permission_callback' => array( $this, 'can_get_report' ),
 			)
 		);
 	}
 
 	/**
+	 * Permission check for the report endpoint.
+	 *
+	 * `get_report_post_id()` moves to the parent only when the user can read
+	 * it, so read access to the requested post is enough.
+	 *
+	 * @param WP_REST_Request $request The REST request object.
+	 * @return bool
+	 */
+	public function can_get_report( WP_REST_Request $request ): bool {
+		return self::can_read_attachments( (int) $request->get_param( 'post_id' ) );
+	}
+
+	/**
+	 * Whether the current visitor can read a post, and so its attachments.
+	 *
+	 * Published posts stay readable while logged out, because the front-end
+	 * report is public. `read_post` alone is not enough: it refuses every
+	 * logged-out visitor, and it allows any user on a published post that has a
+	 * password or a private post type.
+	 *
+	 * @param int $post_id Post ID.
+	 * @return bool
+	 */
+	public static function can_read_attachments( int $post_id ): bool {
+		$post = $post_id > 0 ? get_post( $post_id ) : null;
+		if ( ! $post ) {
+			return false;
+		}
+
+		// WordPress ignores the parent's password, post type and trash status
+		// when it resolves `inherit`, so check the parent itself.
+		if ( 'attachment' === $post->post_type && 'inherit' === $post->post_status && get_post_status( $post->post_parent ) ) {
+			return self::can_read_attachments( $post->post_parent );
+		}
+
+		if ( post_password_required( $post ) || ! is_post_type_viewable( $post->post_type ) ) {
+			return current_user_can( 'edit_post', $post->ID );
+		}
+
+		return is_post_publicly_viewable( $post ) || current_user_can( 'read_post', $post->ID );
+	}
+
+	/**
+	 * The child posts a report covers: the newest ones the current visitor can
+	 * read, up to the limit.
+	 *
+	 * Unreadable children do not count toward the limit, so they cannot push
+	 * readable ones out of the report. Published children and drafts are queried
+	 * separately, so many unreadable drafts cannot hide a published child.
+	 *
+	 * @param int $post_id Parent post ID.
+	 * @return \WP_Post[]
+	 */
+	public static function get_readable_children( int $post_id ): array {
+		$children = self::query_readable_children( $post_id, 'publish' );
+		if ( is_user_logged_in() ) {
+			$children = array_merge( $children, self::query_readable_children( $post_id, 'draft' ) );
+			usort( $children, static fn( $a, $b ) => array( $b->post_date, $b->ID ) <=> array( $a->post_date, $a->ID ) );
+		}
+
+		return array_slice( $children, 0, self::CHILD_LIMIT );
+	}
+
+	/**
+	 * The newest readable child posts with one status, up to the limit.
+	 *
+	 * The search stops after `CHILD_MAX_BATCHES` queries, so a readable child
+	 * that is older than that many others is left out.
+	 *
+	 * @param int    $post_id Parent post ID.
+	 * @param string $status  Post status.
+	 * @return \WP_Post[]
+	 */
+	private static function query_readable_children( int $post_id, string $status ): array {
+		$post_type = get_post_type( $post_id );
+		$readable  = array();
+		if ( ! $post_type ) {
+			return $readable;
+		}
+
+		for ( $batch_index = 0; $batch_index < self::CHILD_MAX_BATCHES; $batch_index++ ) {
+			$batch = get_children(
+				array(
+					'post_parent' => $post_id,
+					'post_type'   => $post_type,
+					'post_status' => $status,
+					'numberposts' => self::CHILD_BATCH_SIZE,
+					'offset'      => $batch_index * self::CHILD_BATCH_SIZE,
+					// The ID breaks ties, so no child is skipped between batches.
+					'orderby'     => array(
+						'date' => 'DESC',
+						'ID'   => 'DESC',
+					),
+				)
+			);
+			foreach ( $batch as $child ) {
+				if ( ! self::can_read_attachments( $child->ID ) ) {
+					continue;
+				}
+				$readable[] = $child;
+				if ( count( $readable ) >= self::CHILD_LIMIT ) {
+					return $readable;
+				}
+			}
+			if ( count( $batch ) < self::CHILD_BATCH_SIZE ) {
+				break;
+			}
+		}
+
+		return $readable;
+	}
+
+	/**
+	 * The post a report covers: the parent of a child post when the current
+	 * visitor can read that parent, or else the requested post.
+	 *
+	 * @param int $post_id Requested post ID.
+	 * @return int
+	 */
+	private function get_report_post_id( int $post_id ): int {
+		$parent_id = (int) wp_get_post_parent_id( $post_id );
+
+		return self::can_read_attachments( $parent_id ) ? $parent_id : $post_id;
+	}
+
+	/**
 	 * Returns an array of attachments, including their caption, description, and alt text for a given post object.
 	 *
-	 * @param mixed $post_id
-	 * @param mixed $mime_type
+	 * @param mixed $post_id   Post ID.
+	 * @param mixed $mime_type Mime type filter, or `all`.
 	 * @return array
 	 */
 	public function get_attachments_by_post_id( $post_id, $mime_type = 'image' ) {
@@ -231,12 +374,21 @@ class Attachment_Report {
 				continue;
 			}
 
+			// An `inherit` attachment follows its post, which the caller checked.
+			// `read_post` would hide it from a draft's author when someone else uploaded it.
+			if ( 'inherit' !== $attachment->post_status && ! self::can_read_attachments( $attachment->ID ) ) {
+				continue;
+			}
+
 			$meta   = get_post_meta( $attachment->ID, '_wp_attachment_metadata', true );
 			$width  = 0;
 			$height = 0;
 			if ( ! empty( $meta ) ) {
 				$width  = array_key_exists( 'width', $meta ) ? $meta['width'] : null;
 				$height = array_key_exists( 'height', $meta ) ? $meta['height'] : null;
+			}
+			if ( class_exists( Protected_Files::class ) && Protected_Files::hides_url( $attachment->ID ) ) {
+				continue;
 			}
 			$new_attachments[] = array(
 				'id'           => $attachment->ID,
@@ -268,27 +420,13 @@ class Attachment_Report {
 		$mime_type        = $request->get_param( 'mime_type' );
 		$include_children = $request->get_param( 'include_children' );
 
-		$post_id = (int) $post_id;
-		// Is this a parent post or child post, if so change the post_id to the parent post.
-		$post_parent = wp_get_post_parent_id( $post_id );
-		if ( 0 !== $post_parent && false !== $post_parent ) {
-			$post_id = $post_parent;
-		}
+		$post_id = $this->get_report_post_id( (int) $post_id );
 
 		$attachments = $this->get_attachments_by_post_id( $post_id, $mime_type );
 
 		if ( $include_children ) {
-			$this_post_post_type = get_post_type( $post_id );
-			$children            = get_children(
-				array(
-					'post_parent' => $post_id,
-					'post_type'   => $this_post_post_type,
-					'numberposts' => 25, // HARD LIMIT of 25 children
-					'post_status' => array( 'publish', 'draft' ),
-				) 
-			);
-			$child_attachments   = array();
-			foreach ( $children as $child ) {
+			$child_attachments = array();
+			foreach ( self::get_readable_children( $post_id ) as $child ) {
 				$child_attachments[] = $this->get_attachments_by_post_id( $child->ID, $mime_type );
 			}
 			$attachments = array_merge( $attachments, ...$child_attachments );
@@ -298,7 +436,7 @@ class Attachment_Report {
 		 * Allow other plugins to append report items (e.g. chart-builder charts).
 		 *
 		 * @param array  $attachments Report items for the post.
-		 * @param int    $post_id     Resolved parent post ID.
+		 * @param int    $post_id     Post the report covers. The visitor can read it.
 		 * @param string $mime_type   Requested mime type filter.
 		 */
 		$attachments = apply_filters(

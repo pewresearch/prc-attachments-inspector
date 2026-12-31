@@ -7,6 +7,7 @@
 
 namespace PRC\Platform\Attachments_Inspector;
 
+use PRC\Platform\User_Accounts\Protected_Files;
 use WP_Error;
 use WP_REST_Request;
 use WP_Query;
@@ -92,7 +93,7 @@ class Attachments_Panel {
 	 */
 	public function enqueue_block_plugin_assets() {
 		global $current_screen;
-		if ( $current_screen->base === 'site-editor' ) {
+		if ( 'site-editor' === $current_screen->base ) {
 			return;
 		}
 		$registered = $this->register_assets();
@@ -106,10 +107,6 @@ class Attachments_Panel {
 	 * Register the endpoint for the attachments panel.
 	 *
 	 * @since    1.0.0
-	 * @param    array $endpoints The endpoints.
-	 * @return   array
-	 */
-	/**
 	 * @hook rest_api_init
 	 */
 	public function register_endpoint() {
@@ -119,8 +116,16 @@ class Attachments_Panel {
 			array(
 				'methods'             => 'GET',
 				'callback'            => array( $this, 'get_attachments_restfully' ),
-				'permission_callback' => function () {
-					return current_user_can( 'edit_posts' );
+				'args'                => array(
+					'post_id' => array(
+						'required'          => true,
+						'type'              => 'integer',
+						'sanitize_callback' => 'absint',
+					),
+				),
+				'permission_callback' => function ( $request ) {
+					return current_user_can( 'edit_posts' )
+						&& Attachment_Report::can_read_attachments( (int) $request->get_param( 'post_id' ) );
 				},
 			)
 		);
@@ -130,9 +135,7 @@ class Attachments_Panel {
 			array(
 				'methods'             => 'POST',
 				'callback'            => array( $this, 'unattach_attachment' ),
-				'permission_callback' => function () {
-					return current_user_can( 'edit_posts' );
-				},
+				'permission_callback' => array( $this, 'can_unattach_attachment' ),
 			)
 		);
 	}
@@ -141,12 +144,38 @@ class Attachments_Panel {
 	 * Get the attachments by post ID.
 	 *
 	 * @since    1.0.0
-	 * @param    int $post_id The post ID.
+	 * @param    WP_REST_Request $request The request object.
 	 * @return   array
 	 */
 	public function get_attachments_restfully( $request ) {
-		$post_id = $request->get_param( 'post_id' );
+		// The same cast as the permission check, so both use the same ID.
+		$post_id = (int) $request->get_param( 'post_id' );
 		return $this->get_attachments_by_post_id( $post_id );
+	}
+
+	/**
+	 * Detaching media changes the post that holds it, so the user must be able
+	 * to edit that post. Media with no parent post is checked on its own.
+	 *
+	 * The uploader is not checked: contributors cannot upload, so the media on
+	 * their own drafts usually belongs to a colleague.
+	 *
+	 * @param    WP_REST_Request $request The request object.
+	 * @return   bool
+	 */
+	public function can_unattach_attachment( $request ) {
+		if ( ! current_user_can( 'edit_posts' ) ) {
+			return false;
+		}
+
+		$attachment_id = (int) $request->get_param( 'attachment_id' );
+		if ( 'attachment' !== get_post_type( $attachment_id ) ) {
+			// Let unattach_attachment() answer with its 404.
+			return true;
+		}
+
+		$parent = get_post_parent( $attachment_id );
+		return current_user_can( 'edit_post', $parent ? $parent->ID : $attachment_id );
 	}
 
 	/**
@@ -163,12 +192,12 @@ class Attachments_Panel {
 			return new WP_Error( 'missing_attachment_id', 'Attachment ID is required', array( 'status' => 400 ) );
 		}
 
-		// Verify the attachment exists
+		// Verify the attachment exists.
 		if ( 'attachment' !== get_post_type( $attachment_id ) ) {
 			return new WP_Error( 'invalid_attachment', 'Invalid attachment ID', array( 'status' => 404 ) );
 		}
 
-		// Update the post parent to 0 (unattach)
+		// Update the post parent to 0 (unattach).
 		$result = wp_update_post(
 			array(
 				'ID'          => $attachment_id,
@@ -210,6 +239,9 @@ class Attachments_Panel {
 		if ( $attachments_query->have_posts() ) {
 			while ( $attachments_query->have_posts() ) {
 				$attachments_query->the_post();
+				if ( class_exists( Protected_Files::class ) && Protected_Files::hides_url( get_the_ID() ) ) {
+					continue;
+				}
 				$media_assets[] = array(
 					'id'             => get_the_ID(),
 					'title'          => get_the_title(),

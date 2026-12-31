@@ -19,6 +19,7 @@ declare(strict_types=1);
 
 namespace PRC\Platform\Attachments_Inspector;
 
+use PRC\Platform\User_Accounts\Protected_Files;
 use WP_Error;
 use WP_Admin_Bar;
 use WP_REST_Request;
@@ -41,6 +42,13 @@ class Image_Mismatch {
 	 * @var int
 	 */
 	private const FIND_RESULT_LIMIT = 20;
+
+	/**
+	 * Candidate attachments read per query while the find endpoint fills its results.
+	 *
+	 * @var int
+	 */
+	private const FIND_BATCH_SIZE = 60;
 
 	/**
 	 * Shared scanner instance.
@@ -204,6 +212,9 @@ class Image_Mismatch {
 	/**
 	 * Permission check for mismatch find endpoint.
 	 *
+	 * Find is part of an editor tool that changes the named post, so it needs
+	 * edit access to that post. Each match has its own read check.
+	 *
 	 * @param WP_REST_Request $request Request.
 	 * @return bool|WP_Error
 	 */
@@ -218,7 +229,8 @@ class Image_Mismatch {
 			);
 		}
 
-		if ( $post_id && ! current_user_can( 'edit_post', $post_id ) ) {
+		// Core reads post ID 0 as the global post, so refuse it here.
+		if ( $post_id <= 0 || ! current_user_can( 'edit_post', $post_id ) ) {
 			return new WP_Error(
 				'rest_forbidden_post',
 				__( 'Sorry, you are not allowed to edit this post.', 'prc-attachments-inspector' ),
@@ -286,7 +298,7 @@ class Image_Mismatch {
 		// Prefer exact URL → attachment resolution when a URL is provided.
 		if ( ! empty( $url ) ) {
 			$by_url = (int) attachment_url_to_postid( $url );
-			if ( $by_url > 0 && wp_attachment_is_image( $by_url ) ) {
+			if ( $by_url > 0 && wp_attachment_is_image( $by_url ) && $this->can_view_attachment( $by_url ) ) {
 				$payload = $this->format_attachment_payload( $by_url );
 				// Require the same basename match used by the filename query path.
 				if (
@@ -299,24 +311,27 @@ class Image_Mismatch {
 			}
 		}
 
-		foreach ( $this->query_attachments_by_filename( $normalized ) as $attachment_id ) {
-			if ( isset( $seen[ $attachment_id ] ) ) {
-				continue;
+		// Media the user cannot view does not count toward the limit, so it cannot hide media they can.
+		$before_id = PHP_INT_MAX;
+		do {
+			$candidates  = $this->query_attachments_by_filename( $normalized, $before_id );
+			$batch_count = count( $candidates );
+			foreach ( $candidates as $attachment_id ) {
+				$before_id = $attachment_id;
+				if ( isset( $seen[ $attachment_id ] ) || ! $this->can_view_attachment( $attachment_id ) ) {
+					continue;
+				}
+				$payload = $this->format_attachment_payload( $attachment_id );
+				// Double-check with the same normalizer (handles -WxH / case).
+				if ( ! $payload || $this->scanner->normalize_filename( $payload['filename'] ) !== $normalized ) {
+					continue;
+				}
+				$matches[] = $payload;
+				if ( count( $matches ) >= self::FIND_RESULT_LIMIT ) {
+					break 2;
+				}
 			}
-			$payload = $this->format_attachment_payload( $attachment_id );
-			if ( ! $payload ) {
-				continue;
-			}
-			// Double-check with the same normalizer (handles -WxH / case).
-			if ( $this->scanner->normalize_filename( $payload['filename'] ) !== $normalized ) {
-				continue;
-			}
-			$matches[]               = $payload;
-			$seen[ $attachment_id ] = true;
-			if ( count( $matches ) >= self::FIND_RESULT_LIMIT ) {
-				break;
-			}
-		}
+		} while ( self::FIND_BATCH_SIZE === $batch_count );
 
 		return rest_ensure_response(
 			array(
@@ -429,12 +444,13 @@ class Image_Mismatch {
 	}
 
 	/**
-	 * Query attachment IDs whose attached file basename matches.
+	 * Query attachment IDs whose attached file basename matches, newest first.
 	 *
 	 * @param string $normalized_filename Lowercase basename without resize suffix.
-	 * @return int[]
+	 * @param int    $before_id           Only return IDs lower than this one.
+	 * @return int[] Up to FIND_BATCH_SIZE IDs.
 	 */
-	private function query_attachments_by_filename( string $normalized_filename ): array {
+	private function query_attachments_by_filename( string $normalized_filename, int $before_id ): array {
 		global $wpdb;
 
 		if ( empty( $normalized_filename ) ) {
@@ -454,7 +470,8 @@ class Image_Mismatch {
 				"SELECT p.ID
 				FROM {$wpdb->posts} p
 				INNER JOIN {$wpdb->postmeta} pm ON p.ID = pm.post_id
-				WHERE p.post_type = 'attachment'
+				WHERE p.ID < %d
+					AND p.post_type = 'attachment'
 					AND p.post_status = 'inherit'
 					AND p.post_mime_type LIKE %s
 					AND pm.meta_key = '_wp_attached_file'
@@ -466,16 +483,50 @@ class Image_Mismatch {
 					)
 				ORDER BY p.ID DESC
 				LIMIT %d",
+				$before_id,
 				'image/%',
 				$like,
 				$normalized_filename,
 				$like_scaled,
 				$scaled_filename,
-				self::FIND_RESULT_LIMIT * 3
+				self::FIND_BATCH_SIZE
 			)
 		);
 
 		return array_map( 'intval', $ids ? $ids : array() );
+	}
+
+	/**
+	 * Whether the current user may see an attachment in the find results.
+	 *
+	 * Attached media follows its post: the user must be able to read that post,
+	 * or edit it when it has a password or a non-public post type. Uploaders
+	 * always see their own media. Unattached media has no post to follow, and
+	 * core treats it as published, so everyone who can use this tool sees it.
+	 *
+	 * @param int $attachment_id Attachment ID.
+	 * @return bool
+	 */
+	private function can_view_attachment( int $attachment_id ): bool {
+		$attachment = get_post( $attachment_id );
+		if ( ! $attachment ) {
+			return false;
+		}
+
+		$parent = 'inherit' === $attachment->post_status && $attachment->post_parent > 0
+			? get_post( $attachment->post_parent )
+			: null;
+		if ( ! $parent ) {
+			return current_user_can( 'read_post', $attachment->ID );
+		}
+
+		if ( get_current_user_id() === (int) $attachment->post_author || current_user_can( 'edit_post', $parent->ID ) ) {
+			return true;
+		}
+
+		return '' === $parent->post_password
+			&& is_post_type_viewable( $parent->post_type )
+			&& current_user_can( 'read_post', $parent->ID );
 	}
 
 	/**
@@ -486,6 +537,9 @@ class Image_Mismatch {
 	 */
 	private function format_attachment_payload( int $attachment_id ): ?array {
 		if ( $attachment_id <= 0 || 'attachment' !== get_post_type( $attachment_id ) ) {
+			return null;
+		}
+		if ( class_exists( Protected_Files::class ) && Protected_Files::hides_url( $attachment_id ) ) {
 			return null;
 		}
 
